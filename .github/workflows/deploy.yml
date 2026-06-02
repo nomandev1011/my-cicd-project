@@ -1,0 +1,63 @@
+name: Deploy to AWS
+
+on:
+  push:
+    branches: [main]
+
+env:
+  AWS_REGION: ap-northeast-1
+  ECR_REPOSITORY: my-cicd-project
+  IMAGE_TAG: latest
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1 - Get code
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      # Step 2 - Login to AWS
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Step 3 - Login to ECR
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v1
+
+      # Step 4 - Build Docker image
+      - name: Build Docker image
+        run: |
+          docker build -t $ECR_REPOSITORY .
+
+      # Step 5 - Push to ECR
+      - name: Push to ECR
+        run: |
+          docker tag $ECR_REPOSITORY:latest \
+          ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push \
+          ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
+
+      # Step 6 - Deploy to EC2
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            docker pull \
+            ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
+            docker stop my-app || true
+            docker rm my-app || true
+            docker run -d \
+              --name my-app \
+              -p 3000:3000 \
+              ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
+            echo "Deployed successfully! ✅"
