@@ -18,7 +18,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v3
 
-      # Step 2 - Configure AWS credentials
+      # Step 2 - Login to AWS
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v2
         with:
@@ -26,43 +26,58 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Step 3 - Login to Amazon ECR
+      # Step 3 - Login to ECR
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v1
 
       # Step 4 - Build Docker image
+      # Uses the full ECR URI so the image is already correctly tagged
       - name: Build Docker image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          docker build -t $ECR_REPOSITORY .
+          docker build -t $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
 
       # Step 5 - Push to ECR
       - name: Push to ECR
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          docker tag $ECR_REPOSITORY:latest \
-            ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
-
-          docker push \
-            ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
       # Step 6 - Deploy to EC2
+      # The registry URL is passed as an env var because step outputs
+      # are not available inside the remote SSH session.
       - name: Deploy to EC2
-        uses: appleboy/ssh-action@master
+        uses: appleboy/ssh-action@v0.1.10
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          AWS_REGION: ${{ env.AWS_REGION }}
+          ECR_REPOSITORY: ${{ env.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ env.IMAGE_TAG }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          envs: REGISTRY,AWS_REGION,ECR_REPOSITORY,IMAGE_TAG  # expose envs to remote shell
           script: |
-            aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+            # Authenticate EC2 with ECR (requires EC2 IAM role with ecr:GetAuthorizationToken)
+            aws ecr get-login-password --region $AWS_REGION \
+              | docker login --username AWS --password-stdin $REGISTRY
 
-            docker pull ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
+            # Pull the latest image
+            docker pull $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
+            # Stop and remove old container if running
             docker stop my-app || true
             docker rm my-app || true
 
+            # Run new container
             docker run -d \
               --name my-app \
               -p 3000:3000 \
-              ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
+              --restart unless-stopped \
+              $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
             echo "Deployed successfully! ✅"
