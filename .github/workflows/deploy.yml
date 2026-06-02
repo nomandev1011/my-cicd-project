@@ -45,13 +45,7 @@ jobs:
         run: |
           docker push $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
-      # Step 6 - Decode SSH key from base64 secret
-      - name: Setup SSH Key
-        run: |
-          echo "${{ secrets.EC2_SSH_KEY }}" | base64 -d > /tmp/ec2_key.pem
-          chmod 600 /tmp/ec2_key.pem
-
-      # Step 7 - Deploy to EC2
+      # Step 6 - Deploy to EC2
       - name: Deploy to EC2
         uses: appleboy/ssh-action@v0.1.10
         env:
@@ -62,26 +56,18 @@ jobs:
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
-          key_path: /tmp/ec2_key.pem
+          key: ${{ secrets.EC2_SSH_KEY }}
           port: 22
           envs: REGISTRY,AWS_REGION,ECR_REPOSITORY,IMAGE_TAG
           script: |
-            # Login to ECR from EC2
             aws ecr get-login-password --region $AWS_REGION \
               | docker login --username AWS --password-stdin $REGISTRY
-
-            # Pull latest image
             docker pull $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-
-            # Stop and remove old container
             docker stop my-app || true
             docker rm my-app || true
-
-            # Run new container
             docker run -d \
               --name my-app \
               -p 3000:3000 \
               --restart unless-stopped \
               $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-
             echo "Deployed successfully! ✅"
