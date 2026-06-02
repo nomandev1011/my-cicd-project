@@ -32,7 +32,6 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v1
 
       # Step 4 - Build Docker image
-      # Uses the full ECR URI so the image is already correctly tagged
       - name: Build Docker image
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
@@ -46,9 +45,13 @@ jobs:
         run: |
           docker push $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
-      # Step 6 - Deploy to EC2
-      # The registry URL is passed as an env var because step outputs
-      # are not available inside the remote SSH session.
+      # Step 6 - Decode SSH key from base64 secret
+      - name: Setup SSH Key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" | base64 -d > /tmp/ec2_key.pem
+          chmod 600 /tmp/ec2_key.pem
+
+      # Step 7 - Deploy to EC2
       - name: Deploy to EC2
         uses: appleboy/ssh-action@v0.1.10
         env:
@@ -59,17 +62,18 @@ jobs:
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          envs: REGISTRY,AWS_REGION,ECR_REPOSITORY,IMAGE_TAG  # expose envs to remote shell
+          key_path: /tmp/ec2_key.pem
+          port: 22
+          envs: REGISTRY,AWS_REGION,ECR_REPOSITORY,IMAGE_TAG
           script: |
-            # Authenticate EC2 with ECR (requires EC2 IAM role with ecr:GetAuthorizationToken)
+            # Login to ECR from EC2
             aws ecr get-login-password --region $AWS_REGION \
               | docker login --username AWS --password-stdin $REGISTRY
 
-            # Pull the latest image
+            # Pull latest image
             docker pull $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
-            # Stop and remove old container if running
+            # Stop and remove old container
             docker stop my-app || true
             docker rm my-app || true
 
