@@ -18,7 +18,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v3
 
-      # Step 2 - Login to AWS
+      # Step 2 - Configure AWS credentials
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v2
         with:
@@ -26,7 +26,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Step 3 - Login to ECR
+      # Step 3 - Login to Amazon ECR
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v1
@@ -40,28 +40,29 @@ jobs:
       - name: Push to ECR
         run: |
           docker tag $ECR_REPOSITORY:latest \
-          ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
+            ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
+
           docker push \
-          ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
+            ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:$IMAGE_TAG
 
       # Step 6 - Deploy to EC2
-     - name: Deploy to EC2
-  uses: appleboy/ssh-action@master
-  with:
-    host: ${{ secrets.EC2_HOST }}
-    username: ${{ secrets.EC2_USERNAME }}
-    key: ${{ secrets.EC2_SSH_KEY }}
-    script: |
-      aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            aws ecr get-login-password --region ap-northeast-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
 
-      docker pull ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
+            docker pull ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
 
-      docker stop my-app || true
-      docker rm my-app || true
+            docker stop my-app || true
+            docker rm my-app || true
 
-      docker run -d \
-        --name my-app \
-        -p 3000:3000 \
-        ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
+            docker run -d \
+              --name my-app \
+              -p 3000:3000 \
+              ${{ steps.login-ecr.outputs.registry }}/my-cicd-project:latest
 
-      echo "Deployed successfully! ✅"
+            echo "Deployed successfully! ✅"
